@@ -3,7 +3,7 @@ import os
 import pytest
 from unittest.mock import patch
 
-with patch.dict(os.environ, {"OPENAI_API_KEY": "test-api-key"}):
+with patch.dict(os.environ, {"GEMINI_API_KEY": "test-api-key"}):
     from src.agents import ResearchAgent
 
 
@@ -46,16 +46,11 @@ def test_research_agent_returns_response():
         assert result["sources"][1]["title"] == "Machine Learning in Finance"
         assert result["sources"][1]["authors"] == ["John Smith", "Jane Doe"]
 
-        mock_search.assert_called_once_with(
-            "Study AI",
-            max_results=3
-        )
-
+        mock_search.assert_called_once_with("Study AI", max_results=3)
         mock_fetch.assert_called_once_with(
             "https://example.com/ai",
             max_length=3000
         )
-
         mock_generate.assert_called_once()
 
 
@@ -86,7 +81,6 @@ def test_research_agent_uses_system_prompt():
 
         agent = ResearchAgent()
         query = "Test query"
-
         agent.run(query)
 
         full_prompt = mock_generate.call_args.args[0]
@@ -163,3 +157,39 @@ def test_research_agent_includes_arxiv_metadata():
         assert "A study of machine learning in financial risk." in full_prompt
 
         assert mock_fetch.call_count == 1
+
+
+def test_research_agent_ranks_relevant_sources_first():
+    query = "machine learning financial risk"
+
+    irrelevant = {
+        "title": "Neutron Star Mergers",
+        "url": "https://example.com/space",
+        "body": "Astrophysics and gravitational waves.",
+        "source_type": "Wikipedia article"
+    }
+
+    relevant = {
+        "title": "Machine Learning for Financial Risk",
+        "url": "https://example.com/finance",
+        "body": "Machine learning models for financial risk prediction.",
+        "source_type": "Wikipedia article"
+    }
+
+    with patch(
+        "src.agents.combined_search",
+        return_value=[irrelevant, relevant]
+    ), patch(
+        "src.agents.fetch_url",
+        return_value="Research content."
+    ), patch(
+        "src.agents.generate_response",
+        return_value="Research response"
+    ):
+
+        agent = ResearchAgent()
+        result = agent.run(query)
+
+        assert result["sources"][0]["title"] == (
+            "Machine Learning for Financial Risk"
+        )
