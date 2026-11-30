@@ -1,4 +1,3 @@
-
 import time
 import xml.etree.ElementTree as ET
 
@@ -33,8 +32,8 @@ def search_arxiv(query: str, max_results: int = 5) -> list[dict]:
         time.sleep(3 - elapsed)
 
     params = {
-        "search_query": f"all:{query.strip()}",
-        "start": 0,
+        "search_query":f"all:{query.strip()}",
+	"start": 0,
         "max_results": max_results,
         "sortBy": "relevance",
         "sortOrder": "descending"

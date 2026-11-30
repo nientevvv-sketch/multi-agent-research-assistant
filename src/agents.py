@@ -1,4 +1,6 @@
 
+import re
+
 from src.llm_client import generate_response
 from src.tools.search import combined_search
 from src.tools.fetch import fetch_url
@@ -11,6 +13,13 @@ class ResearchAgent:
     MAX_SOURCES = 3
     MAX_WEB_CONTENT_LENGTH = 3000
     MAX_PDF_CONTENT_LENGTH = 12000
+
+    STOP_WORDS = {
+        "the", "and", "for", "with", "from", "that", "this",
+        "are", "was", "were", "into", "using", "use", "how",
+        "what", "compare", "focus", "about", "based", "their",
+        "study", "research"
+    }
 
     def __init__(self):
         self.system_prompt = (
@@ -27,6 +36,47 @@ class ResearchAgent:
             "Do not invent facts or sources."
         )
 
+    @staticmethod
+    def _tokenize(text: str) -> set[str]:
+        """Convert text into lowercase keywords."""
+
+        if not isinstance(text, str):
+            return set()
+
+        return {
+            word.lower()
+            for word in re.findall(
+                r"[a-zA-Zа-яА-ЯёЁ0-9]+",
+                text
+            )
+            if len(word) > 2
+        }
+
+    @classmethod
+    def _calculate_relevance(
+        cls,
+        query: str,
+        title: str,
+        abstract: str
+    ) -> float:
+        """Estimate source relevance using keyword overlap."""
+
+        query_words = cls._tokenize(query) - cls.STOP_WORDS
+        title_words = cls._tokenize(title)
+        abstract_words = cls._tokenize(abstract)
+
+        if not query_words:
+            return 0.0
+
+        title_overlap = (
+            len(query_words & title_words) / len(query_words)
+        )
+        abstract_overlap = (
+            len(query_words & abstract_words) / len(query_words)
+        )
+
+        return 0.7 * title_overlap + 0.3 * abstract_overlap
+
     def run(self, query: str) -> dict:
         """Collect sources and generate a concise research summary."""
 
@@ -39,6 +89,33 @@ class ResearchAgent:
             query,
             max_results=self.MAX_SOURCES
         )
+
+        ranked_results = []
+
+        for result in search_results:
+            if not isinstance(result, dict):
+                continue
+
+            score = self._calculate_relevance(
+                query=query,
+                title=result.get("title", ""),
+                abstract=result.get("body", "")
+            )
+
+            ranked_results.append((score, result))
+
+        ranked_results.sort(
+            key=lambda item: item[0],
+            reverse=True
+        )
+
+        search_results = [
+            result
+            for score, result in ranked_results
+        ]
+
+        sources = []
+
 
         sources = []
 
@@ -70,7 +147,6 @@ class ResearchAgent:
                             max_length=self.MAX_PDF_CONTENT_LENGTH
                         )
                     except (RuntimeError, ValueError):
-                        # Fall back to the paper abstract.
                         content = result.get("body", "")
 
                 content_limit = self.MAX_PDF_CONTENT_LENGTH
