@@ -93,30 +93,44 @@ def combined_search(query: str, max_results: int = 5) -> list[dict]:
     ):
         raise ValueError("max_results должен быть положительным целым числом.")
 
-    results = []
+    arxiv_results = []
+    wikipedia_results = []
     errors = []
-
-    try:
-        wikipedia_results = web_search(
-            query,
-            max_results=max_results
-        )
-        results.extend(wikipedia_results)
-
-    except RuntimeError as error:
-        errors.append(f"Wikipedia: {error}")
 
     try:
         arxiv_results = search_arxiv(
             query,
             max_results=max_results
         )
-        results.extend(arxiv_results)
-
     except RuntimeError as error:
         errors.append(f"arXiv: {error}")
 
+    try:
+        wikipedia_results = web_search(
+            query,
+            max_results=max_results
+        )
+    except RuntimeError as error:
+        errors.append(f"Wikipedia: {error}")
+
+    results = []
+    seen_urls = set()
+
+    # Scientific papers have priority.
+    for result in arxiv_results + wikipedia_results:
+        url = result.get("url", "").strip()
+
+        if not url or url in seen_urls:
+            continue
+
+        seen_urls.add(url)
+        results.append(result)
+
     if not results and errors:
+        errors.sort(
+            key=lambda error: 0 if error.startswith("Wikipedia") else 1
+        )
+
         raise RuntimeError(
             "Не удалось получить результаты ни из одного источника. "
             + " | ".join(errors)
