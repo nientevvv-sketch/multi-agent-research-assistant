@@ -57,7 +57,6 @@ def search_arxiv(query: str, max_results: int = 5) -> list[dict]:
         response.raise_for_status()
 
         root = ET.fromstring(response.content)
-
         entries = root.findall("atom:entry", ATOM_NAMESPACE)
 
         results = []
@@ -81,6 +80,14 @@ def search_arxiv(query: str, max_results: int = 5) -> list[dict]:
                 namespaces=ATOM_NAMESPACE
             ).strip()
 
+            pdf_url = url.replace(
+                "http://arxiv.org/abs/",
+                "https://arxiv.org/pdf/"
+            ).replace(
+                "https://arxiv.org/abs/",
+                "https://arxiv.org/pdf/"
+            )
+
             published = entry.findtext(
                 "atom:published",
                 default="",
@@ -102,6 +109,7 @@ def search_arxiv(query: str, max_results: int = 5) -> list[dict]:
             results.append({
                 "title": title,
                 "url": url,
+                "pdf_url": pdf_url,
                 "body": abstract,
                 "authors": authors,
                 "published": published,

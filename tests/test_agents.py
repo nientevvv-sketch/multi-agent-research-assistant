@@ -53,7 +53,7 @@ def test_research_agent_returns_response():
 
         mock_fetch.assert_called_once_with(
             "https://example.com/ai",
-            max_length=800
+            max_length=3000
         )
 
         mock_generate.assert_called_once()
