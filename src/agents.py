@@ -1,10 +1,12 @@
 
 import re
 
+
 from src.llm_client import generate_response
 from src.tools.search import combined_search
 from src.tools.fetch import fetch_url
 from src.tools.pdf_reader import extract_pdf_text
+from urllib.parse import urldefrag, urlparse
 
 
 class ResearchAgent:
@@ -19,6 +21,16 @@ class ResearchAgent:
         "are", "was", "were", "into", "using", "use", "how",
         "what", "compare", "focus", "about", "based", "their",
         "study", "research"
+    }
+    GENERIC_QUERY_WORDS = {
+        "ai", "artificial", "intelligence",
+        "machine", "learning", "deep",
+        "model", "models", "detection",
+        "detect", "algorithm", "algorithms",
+        "system", "systems", "approach",
+        "method", "methods", "analysis",
+        "research", "study", "data",
+        "based", "using", "prediction"
     }
 
     def __init__(self):
@@ -46,7 +58,7 @@ class ResearchAgent:
         return {
             word.lower()
             for word in re.findall(
-                r"[a-zA-Zа-яА-ЯёЁ0-9]+",
+                r"[a-zA-ZР°-СЏРђ-РЇС‘РЃ0-9]+",
                 text
             )
             if len(word) > 2
@@ -77,6 +89,63 @@ class ResearchAgent:
 
         return 0.7 * title_overlap + 0.3 * abstract_overlap
 
+    @classmethod
+    def _is_relevant(
+        cls,
+        query: str,
+        title: str,
+        abstract: str
+    ) -> bool:
+        """Filter sources using title and abstract keyword overlap."""
+
+
+        query_words = cls._tokenize(query) - cls.STOP_WORDS
+
+        # If the query has no meaningful keywords, do not filter.
+        if not query_words:
+            return True
+
+        title_words = cls._tokenize(title)
+        abstract_words = cls._tokenize(abstract)
+
+        title_matches = len(query_words & title_words)
+        total_matches = len(
+            query_words & (title_words | abstract_words)
+        )
+
+        return title_matches >= 1 or total_matches >= 2
+
+    @classmethod
+    def _classify_source(
+        cls,
+        query: str,
+        title: str,
+        abstract: str
+    ) -> str:
+        """Classify a source by its topical relevance."""
+
+        query_words = cls._tokenize(query) - cls.STOP_WORDS
+        specific_words = query_words - cls.GENERIC_QUERY_WORDS
+
+        if not specific_words:
+            return "general"
+
+        title_words = cls._tokenize(title)
+        abstract_words = cls._tokenize(abstract)
+        source_words = title_words | abstract_words
+
+        specific_matches = specific_words & source_words
+        title_specific_matches = specific_words & title_words
+        all_matches = query_words & source_words
+
+        if title_specific_matches or len(specific_matches) >= 2:
+            return "direct"
+
+        if specific_matches or all_matches:
+            return "related"
+
+        return "general"
+
     def run(self, query: str) -> dict:
         """Collect sources and generate a concise research summary."""
 
@@ -87,48 +156,75 @@ class ResearchAgent:
 
         search_results = combined_search(
             query,
-            max_results=self.MAX_SOURCES
+            max_results=10
         )
 
+
+        seen_urls = set()
         ranked_results = []
 
         for result in search_results:
             if not isinstance(result, dict):
                 continue
 
-            score = self._calculate_relevance(
-                query=query,
-                title=result.get("title", ""),
-                abstract=result.get("body", "")
-            )
-
-            ranked_results.append((score, result))
-
-        ranked_results.sort(
-            key=lambda item: item[0],
-            reverse=True
-        )
-
-        search_results = [
-            result
-            for score, result in ranked_results
-        ]
-
-        sources = []
-
-
-        sources = []
-
-        for result in search_results[:self.MAX_SOURCES]:
             url = result.get("url", "")
-            title = result.get("title", "")
-            source_type = result.get(
-                "source_type",
-                "Wikipedia article"
-            )
+            if not isinstance(url, str):
+                continue
 
+            url = url.strip()
             if not url:
                 continue
+
+            title = result.get("title", "")
+            if not isinstance(title, str):
+                title = ""
+
+            abstract = result.get("abstract", result.get("body", ""))
+            if not isinstance(abstract, str):
+                abstract = ""
+
+            if not self._is_relevant(query, title, abstract):
+                continue
+            relevance = self._calculate_relevance(query, title, abstract)
+            category = self._classify_source(query, title, abstract)
+            ranked_results.append((relevance, category, result))
+
+        ranked_results.sort(key=lambda item: item[0], reverse=True)
+
+        sources = []
+
+        for _, category, result in ranked_results[:self.MAX_SOURCES]:
+            url = result.get("url", "")
+            if not isinstance(url, str):
+                continue
+
+            url = url.strip()
+            if not url:
+                continue
+
+            url, _ = urldefrag(url)
+            parsed_url = urlparse(url)
+
+            if parsed_url.scheme not in {"http", "https"}:
+                continue
+
+            normalized_url = url.rstrip("/").lower()
+            if normalized_url in seen_urls:
+                continue
+
+            seen_urls.add(normalized_url)
+
+            title = result.get("title", "")
+            if not isinstance(title, str):
+                title = ""
+
+            source_type = result.get("source_type", "")
+            if not isinstance(source_type, str) or not source_type:
+                source_type = (
+                    "arXiv research paper"
+                    if "arxiv.org" in parsed_url.netloc.lower()
+                    else "web page"
+                )
 
             authors = result.get("authors", [])
             if not isinstance(authors, list):
@@ -170,6 +266,7 @@ class ResearchAgent:
                 "url": url,
                 "pdf_url": pdf_url,
                 "source_type": source_type,
+                "relevance_category": category,
                 "authors": authors,
                 "published": published,
                 "content": content[:content_limit]
@@ -180,7 +277,7 @@ class ResearchAgent:
         if not sources:
             return {
                 "research_material": (
-                    "Не удалось получить материалы из веб-поиска."
+                    "РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РјР°С‚РµСЂРёР°Р»С‹ РёР· РІРµР±-РїРѕРёСЃРєР°."
                 ),
                 "sources": []
             }
@@ -190,6 +287,7 @@ class ResearchAgent:
                 f"Source {index}:\n"
                 f"Title: {source['title']}\n"
                 f"Type: {source['source_type']}\n"
+                f"Relevance: {source['relevance_category']}\n"
                 f"URL: {source['url']}\n"
                 f"PDF: {source['pdf_url'] or 'Not available'}\n"
                 f"Authors: {', '.join(source['authors']) or 'Unknown'}\n"

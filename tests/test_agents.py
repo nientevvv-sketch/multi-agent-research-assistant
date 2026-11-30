@@ -33,6 +33,9 @@ def test_research_agent_returns_response():
         "src.agents.fetch_url",
         return_value="Full page content about AI."
     ) as mock_fetch, patch(
+        "src.agents.extract_pdf_text",
+        return_value="PDF content about AI."
+    ) as mock_extract, patch(
         "src.agents.generate_response",
         return_value="Research result"
     ) as mock_generate:
@@ -46,7 +49,7 @@ def test_research_agent_returns_response():
         assert result["sources"][1]["title"] == "Machine Learning in Finance"
         assert result["sources"][1]["authors"] == ["John Smith", "Jane Doe"]
 
-        mock_search.assert_called_once_with("Study AI", max_results=3)
+        mock_search.assert_called_once_with("Study AI", max_results=10)
         mock_fetch.assert_called_once_with(
             "https://example.com/ai",
             max_length=3000
@@ -80,7 +83,7 @@ def test_research_agent_uses_system_prompt():
     ) as mock_generate:
 
         agent = ResearchAgent()
-        query = "Test query"
+        query = "artificial intelligence research"
         agent.run(query)
 
         full_prompt = mock_generate.call_args.args[0]
@@ -98,7 +101,9 @@ def test_research_agent_handles_empty_search_results():
     ), patch(
         "src.agents.fetch_url"
     ) as mock_fetch, patch(
-        "src.agents.generate_response"
+    "src.agents.extract_pdf_text"
+    ) as mock_extract, patch(
+    "src.agents.generate_response"
     ) as mock_generate:
 
         agent = ResearchAgent()
@@ -146,7 +151,7 @@ def test_research_agent_includes_arxiv_metadata():
     ) as mock_generate:
 
         agent = ResearchAgent()
-        agent.run("Study financial risks")
+        agent.run("machine learning financial risk")
 
         full_prompt = mock_generate.call_args.args[0]
 
@@ -156,20 +161,20 @@ def test_research_agent_includes_arxiv_metadata():
         assert "2024-01-20" in full_prompt
         assert "A study of machine learning in financial risk." in full_prompt
 
-        assert mock_fetch.call_count == 1
+        mock_fetch.assert_not_called()
 
 
 def test_research_agent_ranks_relevant_sources_first():
     query = "machine learning financial risk"
 
-    irrelevant = {
-        "title": "Neutron Star Mergers",
-        "url": "https://example.com/space",
-        "body": "Astrophysics and gravitational waves.",
+    related = {
+        "title": "Machine Learning Models",
+        "url": "https://example.com/ml",
+        "body": "Machine learning methods and models.",
         "source_type": "Wikipedia article"
     }
 
-    relevant = {
+    direct = {
         "title": "Machine Learning for Financial Risk",
         "url": "https://example.com/finance",
         "body": "Machine learning models for financial risk prediction.",
@@ -178,7 +183,7 @@ def test_research_agent_ranks_relevant_sources_first():
 
     with patch(
         "src.agents.combined_search",
-        return_value=[irrelevant, relevant]
+        return_value=[related, direct]
     ), patch(
         "src.agents.fetch_url",
         return_value="Research content."
@@ -190,6 +195,85 @@ def test_research_agent_ranks_relevant_sources_first():
         agent = ResearchAgent()
         result = agent.run(query)
 
+        assert len(result["sources"]) == 2
+
         assert result["sources"][0]["title"] == (
             "Machine Learning for Financial Risk"
         )
+        assert result["sources"][0]["relevance_category"] == "direct"
+
+        assert result["sources"][1]["title"] == (
+            "Machine Learning Models"
+        )
+        assert result["sources"][1]["relevance_category"] == "related"
+
+def test_research_agent_excludes_irrelevant_sources():
+    query = "banking fraud detection"
+
+    irrelevant = {
+        "title": "Forest Growth and Tree Measurements",
+        "url": "https://example.com/forest",
+        "body": "Tree diameter, forest biomass and vegetation.",
+        "source_type": "arXiv research paper"
+    }
+
+    with patch(
+        "src.agents.combined_search",
+        return_value=[irrelevant]
+    ), patch(
+        "src.agents.extract_pdf_text"
+    ), patch(
+        "src.agents.generate_response"
+    ) as mock_generate:
+
+        agent = ResearchAgent()
+        result = agent.run(query)
+
+        assert result["sources"] == []
+        mock_generate.assert_not_called()
+def test_classify_source_direct():
+    result = ResearchAgent._classify_source(
+        query="banking fraud detection",
+        title="Banking Fraud Detection Using Machine Learning",
+        abstract="A study of fraud detection in banking systems."
+    )
+
+    assert result == "direct"
+
+
+def test_classify_source_related():
+    result = ResearchAgent._classify_source(
+        query="banking fraud detection",
+        title="Financial Transaction Monitoring",
+        abstract="A study of suspicious banking transactions."
+    )
+
+    assert result == "related"
+
+
+def test_classify_source_general():
+    result = ResearchAgent._classify_source(
+        query="banking fraud detection",
+        title="Artificial Intelligence Applications",
+        abstract="An overview of modern computational technologies."
+    )
+
+    assert result == "general"
+
+
+def test_classify_source_with_generic_query():
+    result = ResearchAgent._classify_source(
+        query="artificial intelligence machine learning",
+        title="Deep Learning Models",
+        abstract="Neural network architectures and training."
+    )
+
+    assert result == "general"
+def test_classify_source_does_not_promote_generic_overlap():
+    result = ResearchAgent._classify_source(
+        query="banking fraud detection",
+        title="Artificial Intelligence Models",
+        abstract="Machine learning systems and neural networks."
+    )
+
+    assert result == "general"
